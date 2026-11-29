@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { auth, type UserRole } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import { processAndSaveEvidencePhoto } from "@/lib/evidence-image";
 import {
   canRoleCloseReport,
@@ -39,7 +40,7 @@ async function verifySession() {
   }
 
   const userRecord = session.user as Record<string, unknown>;
-  if (userRecord.status === "INACTIVE") {
+  if (userRecord.status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
     throw new Error("Akun Anda telah dinonaktifkan.");
   }
 
@@ -111,14 +112,15 @@ export async function getReportsAction(): Promise<{
       .from(schema.reportPhotos)
       .where(sql`${schema.reportPhotos.reportId} IN ${reportIds}`);
 
-    // Fetch status history for these reports with actor name and actor role
+    // Fetch status history for these reports with actor name and unified role IDs
     const historyRows = await db
       .select({
         id: schema.reportStatusHistory.id,
         reportId: schema.reportStatusHistory.reportId,
         actorId: schema.reportStatusHistory.actorId,
         actorName: schema.user.name,
-        actorRole: schema.user.role,
+        actorIdRolePerimeter: schema.user.idRolePerimeter,
+        actorIdRoleLogbook: schema.user.idRoleLogbook,
         previousStatus: schema.reportStatusHistory.previousStatus,
         newStatus: schema.reportStatusHistory.newStatus,
         narrative: schema.reportStatusHistory.narrative,
@@ -142,6 +144,13 @@ export async function getReportsAction(): Promise<{
 
       const historyItems = reportHistories.map((h) => {
         const histPhotos = photoRows.filter((p) => p.historyId === h.id);
+        const resolvedActorRole: UserRole | undefined =
+          h.actorName || h.actorIdRolePerimeter || h.actorIdRoleLogbook
+            ? resolvePerimeterRole({
+                idRolePerimeter: h.actorIdRolePerimeter,
+                idRoleLogbook: h.actorIdRoleLogbook,
+              })
+            : undefined;
         return {
           id: h.id,
           status: (h.newStatus === "CLOSED" ? "CLOSED" : h.newStatus) as LifecycleStatus | "CLOSED",
@@ -150,7 +159,7 @@ export async function getReportsAction(): Promise<{
           createdAt: h.createdAt.toISOString(),
           actorId: h.actorId,
           actorName: h.actorName || "Petugas",
-          actorRole: (h.actorRole as UserRole | null) || undefined,
+          actorRole: resolvedActorRole,
           images: histPhotos.map((p) => ({
             id: p.id,
             url: p.filePath,
@@ -220,7 +229,7 @@ export async function commitReportSubmissionAction(input: CommitReportSubmission
 }> {
   try {
     const user = await verifySession();
-    const userRole = (user as Record<string, unknown>).role as UserRole | undefined;
+    const userRole = resolvePerimeterRole(user as Record<string, unknown>);
 
     const parsed = commitReportSubmissionInputSchema.safeParse(input);
     if (!parsed.success) {

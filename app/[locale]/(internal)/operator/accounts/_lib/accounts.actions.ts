@@ -1,10 +1,11 @@
 "use server";
 
 import { headers } from "next/headers";
-import { eq, desc } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { db, schema } from "@/db";
-import { auth, nipToEmail, type UserRole, type AccountStatus } from "@/lib/auth";
+import { auth, nipToEmail, type AccountStatus } from "@/lib/auth";
+import { perimeterRoleToRoleIds, resolvePerimeterRole } from "@/lib/roles";
 import type { ManagedAccount, AccountInput } from "../../../../_lib/accounts-store";
 import {
   createAccountSchema,
@@ -27,10 +28,10 @@ async function verifyOperatorSession() {
   }
 
   const userRecord = session.user as Record<string, unknown>;
-  const role = userRecord.role as string | undefined;
+  const role = resolvePerimeterRole(userRecord);
   const status = userRecord.status as string | undefined;
 
-  if (status === "INACTIVE") {
+  if (status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
     throw new Error("Akun Anda telah dinonaktifkan.");
   }
 
@@ -42,7 +43,7 @@ async function verifyOperatorSession() {
 }
 
 /**
- * Fetch all user accounts from PostgreSQL database.
+ * Fetch all active (non-soft-deleted) user accounts from PostgreSQL database.
  */
 export async function getAccountsAction(): Promise<{
   success: boolean;
@@ -55,28 +56,33 @@ export async function getAccountsAction(): Promise<{
     const records = await db
       .select({
         id: schema.user.id,
-        nip: schema.user.nip,
+        nomorIndukPekerja: schema.user.nomorIndukPekerja,
         name: schema.user.name,
         email: schema.user.email,
         phone: schema.user.phone,
-        avatarUrl: schema.user.image,
-        role: schema.user.role,
+        avatarUrl: schema.user.avatarUrl,
+        idRolePerimeter: schema.user.idRolePerimeter,
+        idRoleLogbook: schema.user.idRoleLogbook,
         position: schema.user.position,
         unit: schema.user.unit,
         status: schema.user.status,
         createdAt: schema.user.createdAt,
       })
       .from(schema.user)
+      .where(isNull(schema.user.deletedAt))
       .orderBy(desc(schema.user.createdAt));
 
     const accounts: ManagedAccount[] = records.map((r) => ({
       id: r.id,
-      nip: r.nip,
+      nip: r.nomorIndukPekerja,
       name: r.name,
       email: r.email,
       phone: r.phone || "-",
       avatarUrl: r.avatarUrl,
-      role: r.role as UserRole,
+      role: resolvePerimeterRole({
+        idRolePerimeter: r.idRolePerimeter,
+        idRoleLogbook: r.idRoleLogbook,
+      }),
       position: r.position || "Officer",
       unit: r.unit,
       status: r.status as AccountStatus,
@@ -112,11 +118,11 @@ export async function createAccountAction(
 
     const { nip, name, phone, unit, role, position, status, password } = parsed.data;
 
-    // Check duplicate NIP
+    // Check duplicate nomor_induk_pekerja
     const existing = await db
       .select({ id: schema.user.id })
       .from(schema.user)
-      .where(eq(schema.user.nip, nip))
+      .where(eq(schema.user.nomorIndukPekerja, nip))
       .limit(1);
 
     if (existing.length > 0) {
@@ -132,7 +138,7 @@ export async function createAccountAction(
         email,
         password,
         name,
-        nip,
+        nomorIndukPekerja: nip,
         unit,
         position: resolvedPosition,
         phone: phone || undefined,
@@ -144,11 +150,11 @@ export async function createAccountAction(
       return { success: false, errorMessage: "Gagal membuat akun melalui Better-Auth." };
     }
 
-    // Explicitly set role, status, position, username & displayUsername in database
+    // Explicitly set unified role FKs, status, position, username & displayUsername in database
     await db
       .update(schema.user)
       .set({
-        role,
+        ...perimeterRoleToRoleIds(role),
         status,
         position: resolvedPosition,
         username: nip,
@@ -207,18 +213,35 @@ export async function updateAccountAction(
       };
     }
 
+    const [targetUser] = await db
+      .select({
+        id: schema.user.id,
+        nomorIndukPekerja: schema.user.nomorIndukPekerja,
+        email: schema.user.email,
+        idRoleLogbook: schema.user.idRoleLogbook,
+        deletedAt: schema.user.deletedAt,
+      })
+      .from(schema.user)
+      .where(eq(schema.user.id, id))
+      .limit(1);
+
+    if (!targetUser || targetUser.deletedAt) {
+      return { success: false, errorMessage: "Akun pengguna tidak ditemukan." };
+    }
+
     // Check duplicate NIP if changed
     const existingNip = await db
       .select({ id: schema.user.id })
       .from(schema.user)
-      .where(eq(schema.user.nip, nip))
+      .where(eq(schema.user.nomorIndukPekerja, nip))
       .limit(1);
 
     if (existingNip.length > 0 && existingNip[0].id !== id) {
       return { success: false, errorMessage: `ID pegawai ${nip} sudah terdaftar pada akun lain.` };
     }
 
-    const email = nipToEmail(nip);
+    const email =
+      targetUser.nomorIndukPekerja === nip ? targetUser.email : nipToEmail(nip);
     const resolvedPosition = position || "Officer";
 
     await db.transaction(async (tx) => {
@@ -226,10 +249,10 @@ export async function updateAccountAction(
         .update(schema.user)
         .set({
           name,
-          nip,
+          nomorIndukPekerja: nip,
           email,
           phone: phone || null,
-          role,
+          ...perimeterRoleToRoleIds(role, targetUser.idRoleLogbook),
           position: resolvedPosition,
           unit,
           status,
@@ -338,14 +361,19 @@ export async function resetAccountPasswordAction(
     const hashedPassword = await hashPassword(parsed.data.newPassword);
 
     await db.transaction(async (tx) => {
-      // Update password in Better-Auth account table
+      // Update password in Better-Auth credential account record
       await tx
         .update(schema.account)
         .set({
           password: hashedPassword,
           updatedAt: new Date(),
         })
-        .where(eq(schema.account.userId, id));
+        .where(
+          and(
+            eq(schema.account.userId, id),
+            eq(schema.account.providerId, "credential")
+          )
+        );
 
       // Revoke existing sessions on password reset
       await tx.delete(schema.session).where(eq(schema.session.userId, id));

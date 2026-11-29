@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { UserRole } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import { processAndSaveEvidencePhoto } from "@/lib/evidence-image";
 import { canRoleTransitionReportStatus } from "@/lib/report-workflow";
 import type { FindingItem, LifecycleStatus, ReportRecord } from "../../../_lib/client-api";
@@ -185,7 +186,8 @@ export async function executeTechnicianStatusUpdate(
         reportId: schema.reportStatusHistory.reportId,
         actorId: schema.reportStatusHistory.actorId,
         actorName: schema.user.name,
-        actorRole: schema.user.role,
+        actorIdRolePerimeter: schema.user.idRolePerimeter,
+        actorIdRoleLogbook: schema.user.idRoleLogbook,
         previousStatus: schema.reportStatusHistory.previousStatus,
         newStatus: schema.reportStatusHistory.newStatus,
         narrative: schema.reportStatusHistory.narrative,
@@ -206,6 +208,13 @@ export async function executeTechnicianStatusUpdate(
 
   const historyItems = allHistory.map((h) => {
     const histPhotos = allPhotos.filter((p) => p.historyId === h.id);
+    const resolvedActorRole: UserRole | undefined =
+      h.actorName || h.actorIdRolePerimeter || h.actorIdRoleLogbook
+        ? resolvePerimeterRole({
+            idRolePerimeter: h.actorIdRolePerimeter,
+            idRoleLogbook: h.actorIdRoleLogbook,
+          })
+        : undefined;
     return {
       id: h.id,
       status: h.newStatus as LifecycleStatus | "CLOSED",
@@ -214,7 +223,7 @@ export async function executeTechnicianStatusUpdate(
       createdAt: h.createdAt.toISOString(),
       actorId: h.actorId,
       actorName: h.actorName || "Petugas",
-      actorRole: (h.actorRole as UserRole | null) || undefined,
+      actorRole: resolvedActorRole,
       images: histPhotos.map((p) => ({
         id: p.id,
         url: p.filePath,

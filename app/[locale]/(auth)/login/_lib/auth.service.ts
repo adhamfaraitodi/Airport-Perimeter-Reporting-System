@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 import { auth, nipToEmail, type UserRole } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import {
   getHomeRouteForRole,
   ROLE_COOKIE_NAME,
@@ -111,7 +112,7 @@ export async function authenticateWithNip(
     const userRecord = response.user as Record<string, unknown>;
     const status = (userRecord.status as string) || "ACTIVE";
 
-    if (status === "INACTIVE") {
+    if (status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
       await auth.api.signOut({ headers: reqHeaders }).catch(() => null);
       return {
         success: false,
@@ -122,11 +123,7 @@ export async function authenticateWithNip(
 
     clearFailedAttempts(rateKey);
 
-    const rawRole = userRecord.role as string | undefined;
-    const role: UserRole =
-      rawRole === "OPERATOR" || rawRole === "CHIEF" || rawRole === "TECHNICIAN"
-        ? rawRole
-        : "REPORTER";
+    const role: UserRole = resolvePerimeterRole(userRecord);
 
     // Store HMAC-signed role cookie alongside Better-Auth session for fast proxy RBAC routing
     const forwardedProto = reqHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim();
@@ -178,7 +175,10 @@ export async function authenticateWithNip(
       success: true,
       user: {
         id: String(response.user.id),
-        nip: (userRecord.nip as string) || nip,
+        nip:
+          (userRecord.nomorIndukPekerja as string) ||
+          (userRecord.nip as string) ||
+          nip,
         name: response.user.name,
         role,
       },

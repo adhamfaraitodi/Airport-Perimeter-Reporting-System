@@ -10,7 +10,8 @@ export const accountStatusEnum = z.enum(["ACTIVE", "INACTIVE"], {
 });
 
 export const userPositionEnum = z.enum(USER_POSITIONS, {
-  message: "Posisi harus salah satu dari: Officer, Chief, Chief Assistant, Departement Head, Supervisor.",
+  message:
+    "Posisi harus salah satu dari: Officer, Chief, Chief Assistant, Departement Head, Supervisor, Technician.",
 });
 
 export const createAccountSchema = z.object({

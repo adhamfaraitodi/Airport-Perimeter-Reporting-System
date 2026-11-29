@@ -1,6 +1,7 @@
-import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { UserRole } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import type {
   FindingItem,
   LifecycleStatus,
@@ -88,7 +89,8 @@ export async function getTechnicianReports(): Promise<{
         reportId: schema.reportStatusHistory.reportId,
         actorId: schema.reportStatusHistory.actorId,
         actorName: schema.user.name,
-        actorRole: schema.user.role,
+        actorIdRolePerimeter: schema.user.idRolePerimeter,
+        actorIdRoleLogbook: schema.user.idRoleLogbook,
         previousStatus: schema.reportStatusHistory.previousStatus,
         newStatus: schema.reportStatusHistory.newStatus,
         narrative: schema.reportStatusHistory.narrative,
@@ -113,6 +115,13 @@ export async function getTechnicianReports(): Promise<{
 
     const historyItems = reportHistories.map((h) => {
       const histPhotos = photoRows.filter((p) => p.historyId === h.id);
+      const resolvedActorRole: UserRole | undefined =
+        h.actorName || h.actorIdRolePerimeter || h.actorIdRoleLogbook
+          ? resolvePerimeterRole({
+              idRolePerimeter: h.actorIdRolePerimeter,
+              idRoleLogbook: h.actorIdRoleLogbook,
+            })
+          : undefined;
       return {
         id: h.id,
         status: h.newStatus as LifecycleStatus | "CLOSED",
@@ -121,7 +130,7 @@ export async function getTechnicianReports(): Promise<{
         createdAt: h.createdAt.toISOString(),
         actorId: h.actorId,
         actorName: h.actorName || "Petugas",
-        actorRole: (h.actorRole as UserRole | null) || undefined,
+        actorRole: resolvedActorRole,
         images: histPhotos.map((p) => ({
           id: p.id,
           url: p.filePath,
