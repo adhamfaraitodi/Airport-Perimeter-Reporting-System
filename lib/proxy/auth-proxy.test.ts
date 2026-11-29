@@ -1,5 +1,10 @@
 import { createHmac } from "crypto";
 import { NextRequest } from "next/server";
+import {
+  ROLE_LOGBOOK_SUPERVISOR,
+  ROLE_LOGBOOK_USER,
+  ROLE_PERIMETER_OPERATOR,
+} from "@/lib/roles";
 
 const TEST_SECRET = "test-secret-for-auth-proxy-regression-tests";
 process.env.BETTER_AUTH_SECRET ||= TEST_SECRET;
@@ -12,13 +17,70 @@ function buildSignedSessionToken(token: string, secret: string): string {
 export async function runAuthProxyTests(): Promise<boolean> {
   console.log("Running auth proxy regression tests...");
 
+  const authProxyMod = await import("./auth-proxy");
   const {
     handleAuthProxy,
     ROLE_COOKIE_NAME,
     signRoleCookie,
     verifyRoleCookie,
     getHomeRouteForRole,
-  } = await import("./auth-proxy");
+  } = authProxyMod;
+  const resolveCachedProxyUser = (authProxyMod as Record<string, any>)
+    .resolveCachedProxyUser as (
+    cachedUser: Record<string, unknown> | undefined
+  ) => { active: boolean; role: string | null };
+
+  if (typeof resolveCachedProxyUser !== "function") {
+    throw new Error("FAIL: resolveCachedProxyUser is not a function");
+  }
+
+  // Raw cookie-cache role fallback & deletedAt regression checks
+  const supCheck = resolveCachedProxyUser({
+    status: "ACTIVE",
+    deletedAt: null,
+    idRolePerimeter: null,
+    idRoleLogbook: ROLE_LOGBOOK_SUPERVISOR,
+  });
+  if (!supCheck.active || supCheck.role !== "CHIEF") {
+    throw new Error(
+      `FAIL: Logbook Supervisor with null idRolePerimeter should resolve active CHIEF, got ${JSON.stringify(supCheck)}`
+    );
+  }
+
+  const usrCheck = resolveCachedProxyUser({
+    status: "ACTIVE",
+    deletedAt: null,
+    idRolePerimeter: null,
+    idRoleLogbook: ROLE_LOGBOOK_USER,
+  });
+  if (!usrCheck.active || usrCheck.role !== "REPORTER") {
+    throw new Error(
+      `FAIL: Logbook User with null idRolePerimeter should resolve active REPORTER, got ${JSON.stringify(usrCheck)}`
+    );
+  }
+
+  const deletedCheck = resolveCachedProxyUser({
+    status: "ACTIVE",
+    deletedAt: "2026-11-30T00:00:00.000Z",
+    idRolePerimeter: ROLE_PERIMETER_OPERATOR,
+  });
+  if (deletedCheck.active || deletedCheck.role !== null) {
+    throw new Error(
+      `FAIL: Soft-deleted user in cookie cache must be rejected, got ${JSON.stringify(deletedCheck)}`
+    );
+  }
+
+  const inactiveCheck = resolveCachedProxyUser({
+    status: "INACTIVE",
+    deletedAt: null,
+    idRolePerimeter: ROLE_PERIMETER_OPERATOR,
+  });
+  if (inactiveCheck.active || inactiveCheck.role !== null) {
+    throw new Error(
+      `FAIL: INACTIVE user in cookie cache must be rejected, got ${JSON.stringify(inactiveCheck)}`
+    );
+  }
+
   const { AUTH_SECRET } = await import("@/lib/auth");
 
   const sessionToken = buildSignedSessionToken("session-token-123", AUTH_SECRET);

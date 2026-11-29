@@ -15,6 +15,7 @@ import {
   Images,
   Loader2,
   MapPin,
+  MapPinned,
   Search,
   ShieldCheck,
   UserRound,
@@ -30,10 +31,10 @@ export const DEFAULT_PAGE_SIZE = 5;
 
 export const REPORT_STATUS_FILTERS = [
   ["ALL", "Semua"],
-  ["OPEN", "Baru"],
+  ["OPEN", "Laporan"],
   ["IN_PROGRESS", "Ditangani"],
   ["RESOLVED", "Selesai"],
-  ["CLOSED", "Ditutup"],
+  ["CLOSED", "Ditolak"],
 ] as const;
 
 export type FilterStatus = (typeof REPORT_STATUS_FILTERS)[number][0];
@@ -62,6 +63,21 @@ export function formatReportDate(
     timeZone: "Asia/Jakarta",
   });
   return `${df.format(date)} WIB`;
+}
+
+export function formatReportCoordinates(
+  latitude?: number | null,
+  longitude?: number | null
+): string | null {
+  if (
+    typeof latitude !== "number" ||
+    typeof longitude !== "number" ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude)
+  ) {
+    return null;
+  }
+  return `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
 }
 
 export interface ReportCardItemProps {
@@ -102,6 +118,10 @@ export function ReportCardItem({
     );
 
   const displayId = `#${String(report.id).slice(-6).toUpperCase()}`;
+  const coordinatesLabel = formatReportCoordinates(
+    report.latitude,
+    report.longitude
+  );
 
   return (
     <div
@@ -208,6 +228,20 @@ export function ReportCardItem({
                 ? `${t.historyPanel.side} ${report.side}`
                 : t.historyPanel.unmappedSegment}
           </span>
+          {coordinatesLabel && (
+            <span
+              className="inline-flex min-w-0 items-center gap-1.5 tabular-nums"
+              title={t.historyPanel.pinCoordinates}
+            >
+              <MapPinned
+                size={15}
+                className="shrink-0 text-[var(--rd-link)]"
+                aria-hidden="true"
+              />
+              <span className="sr-only">{t.historyPanel.pinCoordinates}: </span>
+              <span>{coordinatesLabel}</span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <UserRound
               size={15}
@@ -657,7 +691,7 @@ export function ReportHistoryPanel({
             </div>
 
             <p className="mb-4 text-sm leading-relaxed text-[var(--rd-muted)]">
-              Pilih rentang tanggal laporan yang akan disertakan. Seluruh laporan dengan berbagai status (Baru, Ditangani, Selesai, Ditutup) dalam rentang ini akan diekspor.
+              Pilih rentang tanggal laporan yang akan disertakan. Seluruh laporan dengan berbagai status (Laporan, Ditangani, Selesai, Ditolak) dalam rentang ini akan diekspor.
             </p>
 
             {/* Date inputs */}
@@ -699,7 +733,7 @@ export function ReportHistoryPanel({
               <span className="mt-1 block text-[11px] text-[var(--rd-muted)]">
                 {matchingReports.length === 0
                   ? "Tidak ada laporan pada rentang tanggal ini."
-                  : "Mencakup semua status: Baru, Ditangani, Selesai, dan Ditutup."}
+                  : "Mencakup semua status: Laporan, Ditangani, Selesai, dan Ditolak."}
               </span>
             </div>
 

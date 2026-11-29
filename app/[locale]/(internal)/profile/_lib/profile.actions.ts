@@ -7,6 +7,7 @@ import { headers } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { auth, type UserRole } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import { getUploadRootDir } from "@/lib/evidence-image";
 import { updateProfileSchema } from "./profile.schema";
 
@@ -58,7 +59,7 @@ export async function getProfileAction(): Promise<{
       where: eq(schema.user.id, targetUserId),
     });
 
-    if (!record || record.status === "INACTIVE") {
+    if (!record || record.status === "INACTIVE" || Boolean(record.deletedAt)) {
       return { success: false, errorMessage: "Data profil tidak ditemukan atau akun nonaktif." };
     }
 
@@ -67,13 +68,13 @@ export async function getProfileAction(): Promise<{
       user: {
         id: record.id,
         name: record.name,
-        nip: record.nip,
+        nip: record.nomorIndukPekerja,
         email: record.email,
-        role: record.role as UserRole,
+        role: resolvePerimeterRole(record),
         phone: record.phone,
         unit: record.unit,
         status: record.status,
-        image: record.image,
+        image: record.avatarUrl,
         signatureUrl: record.signatureUrl,
         createdAt: record.createdAt?.toISOString(),
       },
@@ -117,11 +118,11 @@ export async function updateProfileAction(
       where: eq(schema.user.id, targetUserId),
     });
 
-    if (!existing || existing.status === "INACTIVE") {
+    if (!existing || existing.status === "INACTIVE" || Boolean(existing.deletedAt)) {
       return { success: false, errorMessage: "Akun pengguna tidak ditemukan atau nonaktif." };
     }
 
-    let finalImageUrl = existing.image;
+    let finalImageUrl = existing.avatarUrl;
     const avatarsDir = path.join(/*turbopackIgnore: true*/ getUploadRootDir(), "avatars");
 
     // 1. Process Avatar
@@ -157,7 +158,7 @@ export async function updateProfileAction(
       .set({
         name: parsed.data.name.trim(),
         phone: parsed.data.phone ? parsed.data.phone.trim() : null,
-        image: finalImageUrl,
+        avatarUrl: finalImageUrl,
         updatedAt: new Date(),
       })
       .where(eq(schema.user.id, targetUserId))
@@ -168,13 +169,13 @@ export async function updateProfileAction(
       user: {
         id: updated.id,
         name: updated.name,
-        nip: updated.nip,
+        nip: updated.nomorIndukPekerja,
         email: updated.email,
-        role: updated.role as UserRole,
+        role: resolvePerimeterRole(updated),
         phone: updated.phone,
         unit: updated.unit,
         status: updated.status,
-        image: updated.image,
+        image: updated.avatarUrl,
         signatureUrl: updated.signatureUrl,
         createdAt: updated.createdAt?.toISOString(),
       },

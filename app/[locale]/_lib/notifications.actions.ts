@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { auth, type UserRole } from "@/lib/auth";
+import { resolvePerimeterRole, ROLE_PERIMETER_REPORTER } from "@/lib/roles";
 import {
   renderNotificationText,
   type NotificationTemplateKey,
@@ -59,7 +60,7 @@ function formatRelativeTimeId(date: Date, locale: string = "id"): string {
 
 /**
  * Resolve authenticated user ID and role strictly from Better-Auth session.
- * Rejects unauthenticated or deactivated accounts.
+ * Rejects unauthenticated, deactivated, or soft-deleted accounts.
  */
 async function resolveCurrentActor(): Promise<{
   userId: string;
@@ -71,15 +72,11 @@ async function resolveCurrentActor(): Promise<{
 
     if (session?.user?.id) {
       const userRecord = session.user as Record<string, unknown>;
-      if (userRecord.status === "INACTIVE") {
+      if (userRecord.status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
         return null;
       }
 
-      const rawRole = userRecord.role as string | undefined;
-      const role: UserRole =
-        rawRole === "OPERATOR" || rawRole === "CHIEF" || rawRole === "TECHNICIAN"
-          ? rawRole
-          : "REPORTER";
+      const role: UserRole = resolvePerimeterRole(userRecord);
       return { userId: session.user.id, role };
     }
   } catch {
@@ -373,7 +370,7 @@ export async function dispatchReportNotificationAction(params: {
         reporterUserId = params.reporterId;
       } else {
         const rUser = await db.query.user.findFirst({
-          where: eq(schema.user.role, "REPORTER"),
+          where: eq(schema.user.idRolePerimeter, ROLE_PERIMETER_REPORTER),
         });
         reporterUserId = rUser?.id || null;
       }
@@ -465,7 +462,7 @@ export async function dispatchReportNotificationAction(params: {
             part,
             side,
             grid,
-            note: params.narrative || "Ditutup oleh operator",
+            note: params.narrative || "Ditolak oleh operator",
           },
           targetUserId: reporterUserId,
         });

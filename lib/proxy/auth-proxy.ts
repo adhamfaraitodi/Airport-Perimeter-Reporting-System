@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getCookieCache, getSessionCookie } from "better-auth/cookies";
 import { AUTH_SECRET, type UserRole } from "@/lib/auth";
+import { isValidPerimeterRole, resolvePerimeterRole } from "@/lib/roles";
 
 export const ROLE_COOKIE_NAME = "perimeter_session_role";
 
@@ -51,19 +52,44 @@ export function getHomeRouteForRole(
   }
 }
 
-function isValidRole(value: unknown): value is UserRole {
-  return (
-    value === "REPORTER" ||
-    value === "OPERATOR" ||
-    value === "CHIEF" ||
-    value === "TECHNICIAN"
-  );
-}
-
 function isOperatorMasterDataSubRoute(subSegments: string[]): boolean {
   return (
     subSegments[0] === "accounts" || subSegments[0] === "perimeter-damage"
   );
+}
+
+/**
+ * Evaluates Better-Auth's signed cookie-cache user record.
+ * Note: `customSession` only runs on `/get-session`, so `cachedUser` holds raw
+ * DB user fields (`idRolePerimeter`, `idRoleLogbook`, `status`, `deletedAt`).
+ */
+export function resolveCachedProxyUser(
+  cachedUser?: Record<string, unknown>
+): { active: boolean; role: UserRole | null } {
+  if (!cachedUser) {
+    return { active: true, role: null };
+  }
+
+  if (cachedUser.status === "INACTIVE" || Boolean(cachedUser.deletedAt)) {
+    return { active: false, role: null };
+  }
+
+  if (
+    "role" in cachedUser ||
+    "idRolePerimeter" in cachedUser ||
+    "idRoleLogbook" in cachedUser
+  ) {
+    return {
+      active: true,
+      role: resolvePerimeterRole({
+        role: cachedUser.role,
+        idRolePerimeter: cachedUser.idRolePerimeter as string | null,
+        idRoleLogbook: cachedUser.idRoleLogbook as string | null,
+      }),
+    };
+  }
+
+  return { active: true, role: null };
 }
 
 /**
@@ -88,7 +114,7 @@ export function verifyRoleCookie(cookieValue?: string | null): UserRole | null {
 
   const rawRole = cookieValue.slice(0, dotIdx);
   const sig = cookieValue.slice(dotIdx + 1);
-  if (!isValidRole(rawRole) || !sig) return null;
+  if (!isValidPerimeterRole(rawRole) || !sig) return null;
 
   const expectedSig = createHmac("sha256", AUTH_SECRET)
     .update(rawRole)
@@ -181,7 +207,8 @@ export async function resolveProxySession(request: NextRequest): Promise<{
   try {
     const cached = await getCookieCache(request, { secret: AUTH_SECRET });
     const cachedUser = cached?.user as Record<string, unknown> | undefined;
-    if (cachedUser?.status === "INACTIVE") {
+    const cachedCheck = resolveCachedProxyUser(cachedUser);
+    if (!cachedCheck.active) {
       return {
         isAuthenticated: false,
         role: null,
@@ -189,11 +216,10 @@ export async function resolveProxySession(request: NextRequest): Promise<{
       };
     }
 
-    const cachedRole = cachedUser?.role;
-    if (isValidRole(cachedRole)) {
+    if (cachedCheck.role) {
       return {
         isAuthenticated: true,
-        role: cachedRole,
+        role: cachedCheck.role,
         hasStaleCookies: false,
       };
     }

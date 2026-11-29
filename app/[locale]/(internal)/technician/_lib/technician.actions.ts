@@ -2,7 +2,8 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { auth, type UserRole } from "@/lib/auth";
+import { auth } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 import type { ReportRecord, SessionUser } from "../../../_lib/client-api";
 import {
   type TechnicianTaskSummary,
@@ -27,13 +28,11 @@ async function verifyTechnicianSession(): Promise<SessionUser> {
   }
 
   const userRecord = session.user as Record<string, unknown>;
-  if (userRecord.status === "INACTIVE") {
+  if (userRecord.status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
     throw new Error("Akun Anda telah dinonaktifkan.");
   }
 
-  const role = userRecord.role as
-    | UserRole
-    | undefined;
+  const role = resolvePerimeterRole(userRecord);
 
   if (role !== "TECHNICIAN" && role !== "OPERATOR") {
     throw new Error(
@@ -45,14 +44,18 @@ async function verifyTechnicianSession(): Promise<SessionUser> {
     id: session.user.id,
     name: session.user.name || "Petugas",
     email: session.user.email || "",
-    role: role,
-    nip: userRecord.nip as string | undefined,
+    role,
+    nip:
+      (userRecord.nip as string) ||
+      (userRecord.nomorIndukPekerja as string) ||
+      undefined,
     phone: userRecord.phone as string | undefined,
     unit: userRecord.unit as string | undefined,
-    image: userRecord.image as string | undefined,
-    signatureUrl: userRecord.signatureUrl as
-      | string
-      | undefined,
+    image:
+      (userRecord.image as string) ||
+      (userRecord.avatarUrl as string) ||
+      undefined,
+    signatureUrl: userRecord.signatureUrl as string | undefined,
   };
 }
 

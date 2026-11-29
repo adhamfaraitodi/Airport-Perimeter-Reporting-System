@@ -128,19 +128,19 @@ export function runReportWorkflowTests() {
   // 6. formatApprovalLabel
   assert.equal(
     formatApprovalLabel({ actorName: "Andi", actorRole: "CHIEF" }, "id"),
-    "Disetujui oleh Chief Andi"
+    "Diverifikasi oleh Andi"
   );
   assert.equal(
     formatApprovalLabel({ actorName: "Andi", actorRole: "CHIEF" }, "en"),
-    "Approved by Chief Andi"
+    "Approved by Andi"
   );
   assert.equal(
     formatApprovalLabel({ actorName: "Budi", actorRole: "OPERATOR" }, "id"),
-    "Disetujui oleh Operator Budi"
+    "Diverifikasi oleh Budi"
   );
   assert.equal(
     formatApprovalLabel({ actorName: "Budi" }, "en"),
-    "Approved by Operator Budi"
+    "Approved by Budi"
   );
 
   // 7. isReturnedHistoryItem

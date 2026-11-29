@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { and, asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { auth } from "@/lib/auth";
+import { resolvePerimeterRole } from "@/lib/roles";
 
 import {
   type CatalogPartDto,
@@ -48,11 +49,11 @@ async function verifyOperatorSession() {
   }
 
   const userRecord = session.user as Record<string, unknown>;
-  if (userRecord.status === "INACTIVE") {
+  if (userRecord.status === "INACTIVE" || Boolean(userRecord.deletedAt)) {
     throw new Error("Akun Anda telah dinonaktifkan.");
   }
 
-  const role = userRecord.role as string | undefined;
+  const role = resolvePerimeterRole(userRecord);
   if (role !== "OPERATOR") {
     throw new Error("Akses ditolak. Hanya Operator yang dapat mengelola data master.");
   }

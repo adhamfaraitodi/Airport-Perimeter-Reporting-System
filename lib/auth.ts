@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { username } from "better-auth/plugins";
+import { customSession } from "better-auth/plugins/custom-session";
 import { db, schema } from "@/db";
+import { resolvePerimeterRole, type UserRole } from "@/lib/roles";
 
-export type UserRole = "REPORTER" | "OPERATOR" | "CHIEF" | "TECHNICIAN";
+export type { UserRole };
 export type AccountStatus = "ACTIVE" | "INACTIVE";
 export type { UserPosition } from "@/db/schema";
 
@@ -25,7 +28,7 @@ export const AUTH_SECRET =
  * requires an email address on the user record.
  */
 export function nipToEmail(nip: string): string {
-  return `${nip.trim()}@perimeter.yia.id`;
+  return `${nip.trim()}@injourney.com`;
 }
 
 export const auth = betterAuth({
@@ -33,7 +36,9 @@ export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
   advanced: {
     database: {
-      generateId: "uuid",
+      // Generate RFC-4122 UUIDs in JS so both uuid("id") (`user`) and text("id")
+      // (`session`, `account`, `verification`, `rate_limit` without SQL DEFAULT) succeed.
+      generateId: () => randomUUID(),
     },
   },
   database: drizzleAdapter(db, {
@@ -43,6 +48,7 @@ export const auth = betterAuth({
       session: schema.session,
       account: schema.account,
       verification: schema.verification,
+      rateLimit: schema.rateLimit,
     },
   }),
   emailAndPassword: {
@@ -59,16 +65,28 @@ export const auth = betterAuth({
     },
   },
   user: {
+    fields: {
+      image: "avatarUrl",
+    },
     additionalFields: {
-      nip: {
+      nomorIndukPekerja: {
         type: "string",
         required: true,
         input: true,
       },
-      role: {
+      idRolePerimeter: {
         type: "string",
-        required: true,
-        defaultValue: "REPORTER",
+        required: false,
+        input: false,
+      },
+      idRoleLogbook: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      idTeam: {
+        type: "string",
+        required: false,
         input: false,
       },
       position: {
@@ -99,6 +117,11 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
+      deletedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
     },
   },
   plugins: [
@@ -106,6 +129,21 @@ export const auth = betterAuth({
       minUsernameLength: 3,
       maxUsernameLength: 30,
       usernameValidator: (val) => /^[0-9]+$/.test(val),
+    }),
+    customSession(async ({ user, session }) => {
+      const u = user as Record<string, unknown>;
+      return {
+        session,
+        user: {
+          ...user,
+          nip: (u.nomorIndukPekerja as string) || "",
+          role: resolvePerimeterRole({
+            role: u.role,
+            idRolePerimeter: u.idRolePerimeter as string | null,
+            idRoleLogbook: u.idRoleLogbook as string | null,
+          }),
+        },
+      };
     }),
     nextCookies(),
   ],

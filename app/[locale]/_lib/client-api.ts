@@ -5,13 +5,14 @@ import {
   type UploadedFilePayload,
 } from "../(internal)/operator/_lib/operator-reports.actions";
 import { authClient } from "@/lib/auth-client";
+import { resolvePerimeterRole, type UserRole } from "@/lib/roles";
 import {
   canRoleCloseReport,
   canRoleTransitionReportStatus,
 } from "@/lib/report-workflow";
 import { getDamageCatalogAction, type CatalogPartDto } from "../(internal)/operator/perimeter-damage/_lib/damage-catalog.actions";
 
-export type UserRole = "REPORTER" | "OPERATOR" | "CHIEF" | "TECHNICIAN";
+export type { UserRole };
 export type LifecycleStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED";
 
 export interface SessionUser {
@@ -107,35 +108,35 @@ let role: UserRole = "OPERATOR";
 const users: Record<UserRole, SessionUser> = {
   REPORTER: {
     id: "usr-admin-reporter",
-    name: "Operator Admin",
-    email: "1234567@perimeter.yia.id",
-    nip: "1234567",
+    name: "Petugas Bravo",
+    email: "11111@injourney.com",
+    nip: "11111",
     role: "REPORTER",
     position: "Officer",
   },
   OPERATOR: {
     id: "usr-admin-operator",
-    name: "Operator Admin",
-    email: "1234567@perimeter.yia.id",
-    nip: "1234567",
+    name: "Super Admin (Adham)",
+    email: "00001@injourney.com",
+    nip: "00001",
     role: "OPERATOR",
-    position: "Officer",
+    position: "Departement Head",
   },
   CHIEF: {
     id: "usr-admin-chief",
     name: "Chief Lapangan",
-    email: "2233445@perimeter.yia.id",
-    nip: "2233445",
+    email: "33333@injourney.com",
+    nip: "33333",
     role: "CHIEF",
     position: "Chief",
   },
   TECHNICIAN: {
     id: "usr-admin-technician",
-    name: "Operator Admin",
-    email: "1234567@perimeter.yia.id",
-    nip: "1234567",
+    name: "Teknisi Fasilitas",
+    email: "22222@injourney.com",
+    nip: "22222",
     role: "TECHNICIAN",
-    position: "Officer",
+    position: "Technician",
   },
 };
 
@@ -179,13 +180,7 @@ export const api = {
       const res = await authClient.getSession();
       const sessionUser = res?.data?.user as Record<string, unknown> | undefined;
       if (sessionUser && typeof sessionUser.id === "string") {
-        const rawRole = sessionUser.role as string | undefined;
-        const resolvedRole: UserRole =
-          rawRole === "OPERATOR" ||
-          rawRole === "CHIEF" ||
-          rawRole === "TECHNICIAN"
-            ? rawRole
-            : "REPORTER";
+        const resolvedRole: UserRole = resolvePerimeterRole(sessionUser);
         role = resolvedRole;
         const activeUser: SessionUser = {
           id: sessionUser.id,
@@ -193,10 +188,16 @@ export const api = {
           email: (sessionUser.email as string) || "-",
           role: resolvedRole,
           position: (sessionUser.position as string) || "Officer",
-          nip: (sessionUser.nip as string) || undefined,
+          nip:
+            (sessionUser.nip as string) ||
+            (sessionUser.nomorIndukPekerja as string) ||
+            undefined,
           phone: (sessionUser.phone as string) || undefined,
           unit: (sessionUser.unit as string) || undefined,
-          image: (sessionUser.image as string) || undefined,
+          image:
+            (sessionUser.image as string) ||
+            (sessionUser.avatarUrl as string) ||
+            undefined,
           signatureUrl: (sessionUser.signatureUrl as string) || undefined,
         };
         if (!activeUser.image) {
@@ -345,8 +346,8 @@ export const api = {
       if (payload.action === "DELETE" && !canRoleCloseReport(role, report.status)) {
         fail(
           report.status === "RESOLVED"
-            ? "Laporan yang sudah selesai tidak dapat ditutup."
-            : "Hanya Operator atau Chief yang dapat menutup laporan."
+            ? "Laporan yang sudah selesai tidak dapat ditolak."
+            : "Hanya Operator atau Chief yang dapat menolak laporan."
         );
       }
       if (
